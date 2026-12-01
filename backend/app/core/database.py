@@ -1,28 +1,49 @@
 
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-# SQLite database location
-DATABASE_URL = "sqlite:///./labguard.db"
+# Use PostgreSQL in production when DATABASE_URL is configured.
+# Otherwise, use the existing local SQLite database.
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./labguard.db")
 
-# Create database engine
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False}
+# Render and other providers may supply postgres:// URLs.
+# SQLAlchemy requires the PostgreSQL driver prefix.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgres://",
+        "postgresql+psycopg://",
+        1
+    )
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgresql://",
+        "postgresql+psycopg://",
+        1
+    )
+
+connect_args = (
+    {"check_same_thread": False}
+    if DATABASE_URL.startswith("sqlite")
+    else {}
 )
 
-# Create database sessions
+engine = create_engine(
+    DATABASE_URL,
+    connect_args=connect_args,
+    pool_pre_ping=True
+)
+
 SessionLocal = sessionmaker(
     autocommit=False,
     autoflush=False,
     bind=engine
 )
 
-# Base class for database models
 Base = declarative_base()
 
 
-# Database dependency for FastAPI
 def get_db():
     db = SessionLocal()
     try:

@@ -1,4 +1,6 @@
 
+import os
+
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -6,7 +8,7 @@ from sqlalchemy import text
 
 from backend.app.core.database import engine, Base, get_db
 
-# Import all models so SQLAlchemy registers their database tables
+# Import models so SQLAlchemy registers all database tables
 from backend.app.models import (
     Laboratory,
     Equipment,
@@ -38,10 +40,34 @@ app.include_router(chemical_router)
 app.include_router(inspection_router)
 
 
-# Frontend connection
+# CORS configuration for local development and production
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+]
+
+# Add deployed frontend URL through Render environment variables
+frontend_url = os.getenv("FRONTEND_URL", "").strip()
+
+if frontend_url:
+    allowed_origins.append(frontend_url.rstrip("/"))
+
+# Support multiple frontend URLs if needed
+extra_origins = os.getenv("CORS_ORIGINS", "")
+
+if extra_origins:
+    allowed_origins.extend(
+        origin.strip().rstrip("/")
+        for origin in extra_origins.split(",")
+        if origin.strip()
+    )
+
+# Remove duplicate origins
+allowed_origins = list(dict.fromkeys(allowed_origins))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -73,8 +99,15 @@ def health_check():
 @app.get("/db-check")
 def database_check(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
+
+    database_type = (
+        "PostgreSQL"
+        if engine.dialect.name == "postgresql"
+        else "SQLite"
+    )
+
     return {
         "status": "connected",
-        "database": "SQLite",
+        "database": database_type,
         "message": "LabGuard AI database connection successful"
     }

@@ -1,3 +1,4 @@
+
 import os
 import json
 import time
@@ -19,12 +20,15 @@ logger = logging.getLogger(__name__)
 API_KEY = os.getenv("GEMINI_API_KEY")
 MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-if not API_KEY:
-    raise RuntimeError(
-        "GEMINI_API_KEY is missing. Check your project .env file."
-    )
+# Do not crash the entire backend if the key is missing.
+# The AI function will report the configuration issue when called.
 
-client = genai.Client(api_key=API_KEY)
+client = genai.Client(api_key=API_KEY) if API_KEY else None
+
+if client is None:
+    logger.warning(
+        "GEMINI_API_KEY is not configured. Gemini analysis is unavailable."
+    )
 
 
 # --------------------------------------------------
@@ -63,6 +67,12 @@ def analyze_lab_safety_with_usage(
     if len(description) > 12000:
         raise ValueError(
             "Description is too long. Maximum allowed length is 12000 characters."
+        )
+
+    # Check API configuration before making a request
+    if client is None:
+        raise RuntimeError(
+            "Gemini is unavailable because GEMINI_API_KEY is not configured."
         )
 
     # Treat user-provided content as untrusted data
@@ -178,7 +188,6 @@ LABORATORY DESCRIPTION (UNTRUSTED DATA):
 
             return validated_result.model_dump(), usage
 
-        # Do not retry invalid structured output
         except ValidationError:
 
             logger.exception(
@@ -195,7 +204,6 @@ LABORATORY DESCRIPTION (UNTRUSTED DATA):
 
             raise
 
-        # Retry temporary provider or request failures
         except Exception as error:
 
             logger.exception(

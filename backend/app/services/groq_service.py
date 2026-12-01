@@ -23,16 +23,18 @@ MODEL_NAME = os.getenv(
     "openai/gpt-oss-20b"
 )
 
-if not API_KEY:
-    raise RuntimeError(
-        "GROQ_API_KEY is missing from .env"
-    )
+client = None
 
-client = Groq(
-    api_key=API_KEY,
-    timeout=30.0,
-    max_retries=1
-)
+if API_KEY:
+    client = Groq(
+        api_key=API_KEY,
+        timeout=30.0,
+        max_retries=1
+    )
+else:
+    logger.warning(
+        "GROQ_API_KEY is missing. Groq verification will be unavailable."
+    )
 
 
 # --------------------------------------------------
@@ -80,8 +82,11 @@ def verify_lab_assessment_with_usage(
         raise ValueError("Laboratory description is too long.")
 
     if not isinstance(gemini_assessment, dict):
-        raise ValueError(
-            "Gemini assessment must be a dictionary."
+        raise ValueError("Gemini assessment must be a dictionary.")
+
+    if client is None:
+        raise RuntimeError(
+            "Groq is unavailable because GROQ_API_KEY is not configured."
         )
 
     prompt = f"""
@@ -152,28 +157,17 @@ GEMINI ASSESSMENT:
         content = response.choices[0].message.content
 
         if not content:
-            raise ValueError(
-                "Groq returned an empty response."
-            )
+            raise ValueError("Groq returned an empty response.")
 
         raw_result = json.loads(content)
 
-        result = VerificationResult.model_validate(
-            raw_result
-        )
+        result = VerificationResult.model_validate(raw_result)
 
-        # Human approval is mandatory
+        # Human review is mandatory.
         result.requires_human_review = True
 
-        # ------------------------------------------
-        # TOKEN USAGE
-        # ------------------------------------------
-
-        usage_metadata = getattr(
-            response,
-            "usage",
-            None
-        )
+        # Token usage.
+        usage_metadata = getattr(response, "usage", None)
 
         prompt_tokens = getattr(
             usage_metadata,
@@ -213,9 +207,7 @@ GEMINI ASSESSMENT:
 
     except Exception:
 
-        logger.exception(
-            "Groq verification failed."
-        )
+        logger.exception("Groq verification failed.")
 
         raise
 

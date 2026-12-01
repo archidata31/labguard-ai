@@ -21,8 +21,22 @@ MODEL_NAME = os.getenv(
     "qwen2.5:1.5b"
 )
 
+# Local development: enabled by default.
+# Render: disabled by default.
+DEFAULT_ENABLED = "false" if os.getenv("RENDER") else "true"
+
+OLLAMA_ENABLED = (
+    os.getenv("OLLAMA_ENABLED", DEFAULT_ENABLED).lower()
+    == "true"
+)
+
+OLLAMA_HOST = os.getenv(
+    "OLLAMA_HOST",
+    "http://localhost:11434"
+)
+
 client = Client(
-    host="http://localhost:11434",
+    host=OLLAMA_HOST,
     timeout=180
 )
 
@@ -57,7 +71,52 @@ class OllamaVerification(BaseModel):
 
 
 # --------------------------------------------------
-# 3. OLLAMA VERIFICATION WITH TOKEN TRACKING
+# 3. SAFE FALLBACK WHEN OLLAMA IS UNAVAILABLE
+# --------------------------------------------------
+
+def ollama_unavailable_result(
+    gemini_assessment: dict,
+    reason: str
+) -> tuple[dict, dict]:
+
+    gemini_risk = gemini_assessment.get(
+        "risk_level",
+        "Unknown"
+    )
+
+    if gemini_risk not in ["Low", "Medium", "High", "Unknown"]:
+        gemini_risk = "Unknown"
+
+    result = OllamaVerification(
+        agreement=False,
+        gemini_risk_level=gemini_risk,
+        ollama_risk_level="Unknown",
+        confirmed_findings=[],
+        disputed_findings=[],
+        additional_findings=[],
+        missing_information=[
+            "Independent Ollama verification was not completed."
+        ],
+        requires_human_review=True,
+        explanation=reason
+    )
+
+    usage = {
+        "provider": "Ollama",
+        "model_name": MODEL_NAME,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_usd": None,
+        "call_status": "Skipped",
+        "error_type": "OllamaUnavailable"
+    }
+
+    return result.model_dump(), usage
+
+
+# --------------------------------------------------
+# 4. OLLAMA VERIFICATION WITH TOKEN TRACKING
 # --------------------------------------------------
 
 def verify_with_ollama_with_usage(
@@ -66,18 +125,23 @@ def verify_with_ollama_with_usage(
 ) -> tuple[dict, dict]:
 
     if not isinstance(description, str) or len(description.strip()) < 10:
-        raise ValueError(
-            "Invalid laboratory description."
-        )
+        raise ValueError("Invalid laboratory description.")
 
     if len(description) > 12000:
-        raise ValueError(
-            "Laboratory description is too long."
-        )
+        raise ValueError("Laboratory description is too long.")
 
     if not isinstance(gemini_assessment, dict):
-        raise ValueError(
-            "Gemini assessment must be a dictionary."
+        raise ValueError("Gemini assessment must be a dictionary.")
+
+    # Skip Ollama on Render unless explicitly enabled.
+    if not OLLAMA_ENABLED:
+        logger.warning(
+            "Ollama verification skipped because the provider is disabled."
+        )
+
+        return ollama_unavailable_result(
+            gemini_assessment,
+            "Ollama verification is disabled in this deployment environment."
         )
 
     prompt = f"""
@@ -138,23 +202,16 @@ GEMINI ASSESSMENT:
         content = response.message.content
 
         if not content:
-            raise ValueError(
-                "Ollama returned an empty response."
-            )
+            raise ValueError("Ollama returned an empty response.")
 
         raw_result = json.loads(content)
 
-        result = OllamaVerification.model_validate(
-            raw_result
-        )
+        result = OllamaVerification.model_validate(raw_result)
 
-        # Human review is mandatory
+        # Human review is mandatory.
         result.requires_human_review = True
 
-        # ------------------------------------------
-        # TOKEN USAGE
-        # ------------------------------------------
-
+        # Token usage tracking.
         prompt_tokens = getattr(
             response,
             "prompt_eval_count",
@@ -190,17 +247,15 @@ GEMINI ASSESSMENT:
 
         return result.model_dump(), usage
 
-    except Exception:
+    except Exception as exc:
 
-        logger.exception(
-            "Ollama verification failed."
-        )
+        logger.exception("Ollama verification failed.")
 
         raise
 
 
 # --------------------------------------------------
-# 4. BACKWARD-COMPATIBLE FUNCTION
+# 5. BACKWARD-COMPATIBLE FUNCTION
 # --------------------------------------------------
 
 def verify_with_ollama(
