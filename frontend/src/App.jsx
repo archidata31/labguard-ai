@@ -28,6 +28,8 @@ import {
   LogOut,
   LockKeyhole,
   Mail,
+  Plus,
+  X,
 } from "lucide-react";
 
 import "./App.css";
@@ -105,6 +107,12 @@ function App() {
 
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
+
+  // RESOURCE CREATE FORMS
+  const [resourceModal, setResourceModal] = useState("");
+  const [resourceSaving, setResourceSaving] = useState(false);
+  const [resourceError, setResourceError] = useState("");
+  const [resourceSuccess, setResourceSuccess] = useState("");
 
   // AI INSPECTION STATES
   const [inspectionType, setInspectionType] = useState(
@@ -365,6 +373,88 @@ function App() {
       })
       .finally(() => setHistoryLoading(false));
   }, [currentUser, accessToken]);
+
+  // CREATE LABORATORY, EQUIPMENT OR CHEMICAL
+  const handleResourceCreate = async (event) => {
+    event.preventDefault();
+    if (!resourceModal) return;
+
+    const form = new FormData(event.currentTarget);
+    const value = (key) => String(form.get(key) || "").trim();
+    let endpoint = "";
+    let payload = {};
+
+    if (resourceModal === "Laboratory") {
+      endpoint = "/laboratories/";
+      payload = {
+        name: value("name"),
+        lab_type: value("lab_type"),
+        location: value("location") || null,
+        description: value("description") || null,
+      };
+    } else if (resourceModal === "Equipment") {
+      endpoint = "/equipment/";
+      payload = {
+        name: value("name"),
+        category: value("category") || null,
+        serial_number: value("serial_number") || null,
+        status: value("status"),
+        description: value("description") || null,
+        laboratory_id: Number(value("laboratory_id")),
+      };
+    } else if (resourceModal === "Chemical") {
+      endpoint = "/chemicals/";
+      payload = {
+        name: value("name"),
+        category: value("category") || null,
+        quantity: Number(value("quantity")),
+        unit: value("unit"),
+        storage_location: value("storage_location") || null,
+        hazard_level: value("hazard_level"),
+        expiry_date: value("expiry_date") || null,
+        description: value("description") || null,
+        laboratory_id: Number(value("laboratory_id")),
+      };
+    }
+
+    setResourceSaving(true);
+    setResourceError("");
+    setResourceSuccess("");
+
+    try {
+      const response = await authenticatedFetch(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(payload),
+        },
+        accessToken
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        const message = Array.isArray(data.detail)
+          ? data.detail.map((item) => item.msg).join(", ")
+          : data.detail || `Unable to create ${resourceModal.toLowerCase()}.`;
+        throw new Error(message);
+      }
+
+      if (resourceModal === "Laboratory") setLaboratories((items) => [...items, data]);
+      if (resourceModal === "Equipment") setEquipment((items) => [...items, data]);
+      if (resourceModal === "Chemical") setChemicals((items) => [...items, data]);
+
+      setResourceSuccess(`${resourceModal} added successfully.`);
+      setResourceModal("");
+    } catch (error) {
+      setResourceError(error.message || "Unable to save the record.");
+    } finally {
+      setResourceSaving(false);
+    }
+  };
 
   // SUBMIT AI INSPECTION
   const handleInspectionSubmit = async (event) => {
@@ -894,9 +984,12 @@ function App() {
             </section>
 
             <div className="panel inspections">
-              <h3>
-                <FlaskConical /> Laboratory Directory
-              </h3>
+              <div style={resourceHeaderStyle}>
+                <h3><FlaskConical /> Laboratory Directory</h3>
+                <button type="button" style={addButtonStyle} onClick={() => { setResourceError(""); setResourceModal("Laboratory"); }}>
+                  <Plus size={17} /> Add Laboratory
+                </button>
+              </div>
 
               {labLoading ? (
                 <p>Loading laboratories...</p>
@@ -962,9 +1055,12 @@ function App() {
             </section>
 
             <div className="panel inspections">
-              <h3>
-                <Monitor /> Equipment Inventory
-              </h3>
+              <div style={resourceHeaderStyle}>
+                <h3><Monitor /> Equipment Inventory</h3>
+                <button type="button" style={addButtonStyle} onClick={() => { setResourceError(""); setResourceModal("Equipment"); }}>
+                  <Plus size={17} /> Add Equipment
+                </button>
+              </div>
 
               {equipmentLoading ? (
                 <p>Loading equipment...</p>
@@ -1049,9 +1145,12 @@ function App() {
             </section>
 
             <div className="panel inspections">
-              <h3>
-                <TestTube /> Chemical Inventory Records
-              </h3>
+              <div style={resourceHeaderStyle}>
+                <h3><TestTube /> Chemical Inventory Records</h3>
+                <button type="button" style={addButtonStyle} onClick={() => { setResourceError(""); setResourceModal("Chemical"); }}>
+                  <Plus size={17} /> Add Chemical
+                </button>
+              </div>
 
               {chemicalLoading ? (
                 <p>Loading chemicals...</p>
@@ -1767,6 +1866,104 @@ function App() {
           </section>
 
         ) : null}
+
+        {resourceModal && (
+          <div style={modalOverlayStyle} onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !resourceSaving) setResourceModal("");
+          }}>
+            <section className="panel" style={resourceModalStyle} role="dialog" aria-modal="true" aria-labelledby="resource-modal-title">
+              <div style={resourceHeaderStyle}>
+                <h2 id="resource-modal-title">Add {resourceModal}</h2>
+                <button type="button" aria-label="Close" style={modalCloseStyle} onClick={() => setResourceModal("")} disabled={resourceSaving}>
+                  <X size={20} />
+                </button>
+              </div>
+
+              <form onSubmit={handleResourceCreate} style={resourceFormStyle}>
+                <label><strong>Name *</strong></label>
+                <input name="name" required minLength={2} maxLength={150} placeholder={resourceModal === "Chemical" ? "e.g. Ethanol" : resourceModal === "Equipment" ? "e.g. Digital Analytical Balance" : "e.g. Chemistry Laboratory"} style={formControlStyle} />
+
+                {resourceModal === "Laboratory" && (
+                  <>
+                    <label><strong>Laboratory Type *</strong></label>
+                    <input name="lab_type" required placeholder="e.g. Chemistry" style={formControlStyle} />
+                    <label><strong>Location</strong></label>
+                    <input name="location" placeholder="Building / room" style={formControlStyle} />
+                    <label><strong>Description</strong></label>
+                    <textarea name="description" rows={3} placeholder="Describe this laboratory" style={formControlStyle} />
+                  </>
+                )}
+
+                {resourceModal === "Equipment" && (
+                  <>
+                    <label><strong>Category</strong></label>
+                    <input name="category" placeholder="e.g. Measuring Instrument" style={formControlStyle} />
+                    <label><strong>Serial Number</strong></label>
+                    <input name="serial_number" placeholder="Unique serial number (optional)" style={formControlStyle} />
+                    <label><strong>Status *</strong></label>
+                    <select name="status" defaultValue="Available" required style={formControlStyle}>
+                      <option value="Available">Available</option>
+                      <option value="In Use">In Use</option>
+                      <option value="Under Maintenance">Under Maintenance</option>
+                      <option value="Out of Service">Out of Service</option>
+                    </select>
+                    <label><strong>Laboratory *</strong></label>
+                    <select name="laboratory_id" required defaultValue="" style={formControlStyle}>
+                      <option value="" disabled>Select laboratory</option>
+                      {laboratories.map((lab) => <option key={lab.id} value={lab.id}>{lab.name} (ID: {lab.id})</option>)}
+                    </select>
+                    <label><strong>Description</strong></label>
+                    <textarea name="description" rows={3} placeholder="Equipment details" style={formControlStyle} />
+                  </>
+                )}
+
+                {resourceModal === "Chemical" && (
+                  <>
+                    <label><strong>Category</strong></label>
+                    <input name="category" placeholder="e.g. Solvent" style={formControlStyle} />
+                    <div style={resourceTwoColumnStyle}>
+                      <div><label><strong>Quantity *</strong></label><input name="quantity" type="number" min="0" step="1" required style={formControlStyle} /></div>
+                      <div><label><strong>Unit *</strong></label><input name="unit" required placeholder="mL, g, L" style={formControlStyle} /></div>
+                    </div>
+                    <label><strong>Storage Location</strong></label>
+                    <input name="storage_location" placeholder="e.g. Chemical cabinet A" style={formControlStyle} />
+                    <label><strong>Hazard Level *</strong></label>
+                    <select name="hazard_level" required defaultValue="" style={formControlStyle}>
+                      <option value="" disabled>Select hazard level</option>
+                      <option value="Low">Low</option>
+                      <option value="Medium">Medium</option>
+                      <option value="High">High</option>
+                    </select>
+                    <label><strong>Expiry Date</strong></label>
+                    <input name="expiry_date" type="date" style={formControlStyle} />
+                    <label><strong>Laboratory *</strong></label>
+                    <select name="laboratory_id" required defaultValue="" style={formControlStyle}>
+                      <option value="" disabled>Select laboratory</option>
+                      {laboratories.map((lab) => <option key={lab.id} value={lab.id}>{lab.name} (ID: {lab.id})</option>)}
+                    </select>
+                    <label><strong>Description</strong></label>
+                    <textarea name="description" rows={3} placeholder="Chemical details" style={formControlStyle} />
+                  </>
+                )}
+
+                {resourceError && <div style={errorStyle}>{resourceError}</div>}
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "8px" }}>
+                  <button type="button" style={secondaryButtonStyle} onClick={() => setResourceModal("")} disabled={resourceSaving}>Cancel</button>
+                  <button type="submit" style={submitButtonStyle} disabled={resourceSaving || ((resourceModal === "Equipment" || resourceModal === "Chemical") && laboratories.length === 0)}>
+                    <Save size={17} /> {resourceSaving ? "Saving..." : `Save ${resourceModal}`}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+        )}
+
+        {resourceSuccess && (
+          <div role="status" style={resourceToastStyle}>
+            <CheckCircle size={17} /> {resourceSuccess}
+            <button type="button" onClick={() => setResourceSuccess("")} style={toastCloseStyle}><X size={15} /></button>
+          </div>
+        )}
       </main>
     </div>
   );
@@ -2054,5 +2251,36 @@ const progressFillStyle = {
   borderRadius: "20px",
   transition: "width 0.3s ease",
 };
+
+const resourceHeaderStyle = {
+  display: "flex", alignItems: "center", justifyContent: "space-between",
+  gap: "14px", flexWrap: "wrap", marginBottom: "18px",
+};
+const addButtonStyle = {
+  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px",
+  padding: "11px 16px", background: "#790b13", color: "#fff0dc",
+  border: "1px solid #a52a35", borderRadius: "9px", fontWeight: 600, cursor: "pointer",
+};
+const modalOverlayStyle = {
+  position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.78)",
+  display: "flex", alignItems: "center", justifyContent: "center", padding: "20px",
+};
+const resourceModalStyle = {
+  width: "min(650px, 100%)", maxHeight: "90vh", overflowY: "auto",
+  padding: "26px", background: "#111012", border: "1px solid rgba(255,240,220,0.16)",
+  boxShadow: "0 20px 70px rgba(0,0,0,0.5)",
+};
+const modalCloseStyle = {
+  display: "inline-flex", padding: "8px", color: "#fff0dc", background: "transparent",
+  border: "1px solid rgba(255,240,220,0.2)", borderRadius: "8px", cursor: "pointer",
+};
+const resourceFormStyle = { display: "flex", flexDirection: "column", gap: "11px", marginTop: "18px" };
+const resourceTwoColumnStyle = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "14px" };
+const resourceToastStyle = {
+  position: "fixed", right: "24px", bottom: "24px", zIndex: 1100,
+  display: "flex", alignItems: "center", gap: "10px", padding: "13px 16px",
+  color: "#fff0dc", background: "#173b28", border: "1px solid #397a50", borderRadius: "10px",
+};
+const toastCloseStyle = { display: "inline-flex", color: "inherit", background: "transparent", border: 0, cursor: "pointer" };
 
 export default App;
