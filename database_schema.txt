@@ -1,0 +1,62 @@
+
+--- laboratories ---
+id | INTEGER
+name | VARCHAR(150)
+lab_type | VARCHAR(100)
+department | VARCHAR(150)
+location | VARCHAR(200)
+description | TEXT
+created_at | DATETIME
+
+--- equipment ---
+id | INTEGER
+name | VARCHAR(150)
+category | VARCHAR(100)
+serial_number | VARCHAR(100)
+status | VARCHAR(50)
+condition_notes | TEXT
+laboratory_id | INTEGER
+created_at | DATETIME
+description | TEXT
+FOREIGN KEY: (0, 0, 'laboratories', 'laboratory_id', 'id', 'NO ACTION', 'NO ACTION', 'NONE')
+
+--- chemicals ---
+id | INTEGER
+name | VARCHAR(150)
+category | VARCHAR(100)
+quantity | INTEGER
+unit | VARCHAR(30)
+storage_location | VARCHAR(200)
+hazard_level | VARCHAR(50)
+expiry_date | DATE
+description | TEXT
+laboratory_id | INTEGER
+created_at | DATETIME
+FOREIGN KEY: (0, 0, 'laboratories', 'laboratory_id', 'id', 'NO ACTION', 'NO ACTION', 'NONE')
+
+--- inspections ---
+id | INTEGER
+inspection_type | VARCHAR(100)
+input_description | TEXT
+status | VARCHAR(50)
+ai_assessment | TEXT
+laboratory_id | INTEGER
+created_at | DATETIME
+verification_result | TEXT
+verification_status | VARCHAR(50)
+models_used | VARCHAR(200)
+FOREIGN KEY: (0, 0, 'laboratories', 'laboratory_id', 'id', 'NO ACTION', 'NO ACTION', 'NONE')
+
+--- ai_usage ---
+id | INTEGER
+inspection_id | INTEGER
+provider | VARCHAR(50)
+model_name | VARCHAR(150)
+prompt_tokens | INTEGER
+completion_tokens | INTEGER
+total_tokens | INTEGER
+estimated_cost_usd | FLOAT
+call_status | VARCHAR(30)
+error_type | VARCHAR(100)
+created_at | DATETIME
+FOREIGN KEY: (0, 0, 'inspections', 'inspection_id', 'id', 'NO ACTION', 'NO ACTION', 'NONE')

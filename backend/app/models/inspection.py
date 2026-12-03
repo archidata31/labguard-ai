@@ -1,3 +1,4 @@
+
 from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -19,6 +20,10 @@ class Inspection(Base):
     verification_result = Column(Text, nullable=True)
     verification_status = Column(String(50), default="Pending")
     models_used = Column(String(200), nullable=True)
+
+    # AI model and prompt audit details
+    selected_models = Column(Text, nullable=True)
+    prompt_snapshot = Column(Text, nullable=True)
 
     laboratory_id = Column(
         Integer,

@@ -129,6 +129,14 @@ function App() {
   const [inspectionError, setInspectionError] = useState("");
   const [inspectionResult, setInspectionResult] = useState(null);
 
+  // AI MODEL SELECTION, PROMPT, PROVIDER AUDIT AND BUDGET
+  const [selectedModels, setSelectedModels] = useState(["Gemini", "Groq"]);
+  const [customPrompt, setCustomPrompt] = useState("");
+  const [aiUsageRecords, setAiUsageRecords] = useState([]);
+  const [aiBudget, setAiBudget] = useState(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState("");
+
   // SETTINGS STATES
   const [adminName, setAdminName] = useState(
     () => localStorage.getItem("labguard_admin_name") || "Admin"
@@ -374,6 +382,35 @@ function App() {
       .finally(() => setHistoryLoading(false));
   }, [currentUser, accessToken]);
 
+  // FETCH PROVIDER-LEVEL AI USAGE AND CURRENT BUDGET
+  const refreshAiUsage = async () => {
+    if (!accessToken) return;
+    setUsageLoading(true);
+    setUsageError("");
+    try {
+      const [usageResponse, budgetResponse] = await Promise.all([
+        authenticatedFetch("/inspections/usage", {}, accessToken),
+        authenticatedFetch("/inspections/budget", {}, accessToken),
+      ]);
+      if (!usageResponse.ok || !budgetResponse.ok) {
+        throw new Error("Unable to load AI usage and budget. Check the backend endpoints.");
+      }
+      const usageData = await usageResponse.json();
+      const budgetData = await budgetResponse.json();
+      setAiUsageRecords(Array.isArray(usageData.records) ? usageData.records : []);
+      setAiBudget(budgetData || usageData.budget || null);
+    } catch (error) {
+      console.error("AI usage fetch error:", error);
+      setUsageError(error.message || "Unable to load AI usage data.");
+    } finally {
+      setUsageLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (currentUser && accessToken) refreshAiUsage();
+  }, [currentUser, accessToken]);
+
   // CREATE LABORATORY, EQUIPMENT OR CHEMICAL
   const handleResourceCreate = async (event) => {
     event.preventDefault();
@@ -470,6 +507,11 @@ function App() {
       return;
     }
 
+    if (!selectedModels.includes("Gemini")) {
+      setInspectionError("Gemini is required for the initial safety assessment.");
+      return;
+    }
+
     setInspectionLoading(true);
     setInspectionError("");
     setInspectionResult(null);
@@ -487,6 +529,8 @@ function App() {
             inspection_type: inspectionType,
             input_description: inspectionDescription.trim(),
             laboratory_id: Number(selectedLab),
+            selected_models: selectedModels,
+            custom_prompt: customPrompt.trim() || null,
           }),
         },
         accessToken
@@ -510,6 +554,7 @@ function App() {
       ]);
 
       setInspectionDescription("");
+      await refreshAiUsage();
     } catch (error) {
       console.error("Inspection API error:", error);
       setInspectionError(
@@ -581,11 +626,13 @@ function App() {
     (item) => item.status === "AI Budget Exceeded"
   ).length;
 
-  // MODEL USAGE COUNTS
-  const modelUsage = getModelUsage(inspections);
-
-  // LATEST BUDGET SNAPSHOT
-  const budget = getLatestBudget(inspections);
+  // Provider-level usage records come from the dedicated backend audit endpoint.
+  const successfulAiCalls = aiUsageRecords.filter((item) => item.call_status === "Success");
+  const totalPromptTokens = aiUsageRecords.reduce((sum, item) => sum + Number(item.prompt_tokens || 0), 0);
+  const totalCompletionTokens = aiUsageRecords.reduce((sum, item) => sum + Number(item.completion_tokens || 0), 0);
+  const totalTokens = aiUsageRecords.reduce((sum, item) => sum + Number(item.total_tokens || 0), 0);
+  const totalAiCost = aiUsageRecords.reduce((sum, item) => sum + Number(item.estimated_cost_usd || 0), 0);
+  const uniqueProviders = [...new Set(aiUsageRecords.map((item) => item.provider).filter(Boolean))];
 
   // INITIAL AUTHENTICATION LOADING
   if (authLoading) {
@@ -1305,6 +1352,72 @@ function App() {
                   }}
                 />
 
+                <div style={{ marginTop: "12px", position: "relative", zIndex: 5 }}>
+                  <label style={{ display: "block", marginBottom: "12px" }}>
+                    <strong>Select AI Models</strong>
+                  </label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
+                    {["Gemini", "Groq", "Ollama"].map((model) => {
+                      const isSelected = selectedModels.includes(model);
+                      return (
+                        <button
+                          key={model}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            setSelectedModels((previous) =>
+                              previous.includes(model)
+                                ? previous.filter((item) => item !== model)
+                                : [...previous, model]
+                            );
+                          }}
+                          style={{
+                            appearance: "none",
+                            WebkitAppearance: "none",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            minWidth: "112px",
+                            minHeight: "46px",
+                            padding: "10px 18px",
+                            border: isSelected ? "2px solid #8b5cf6" : "2px solid rgba(255,255,255,0.25)",
+                            borderRadius: "10px",
+                            background: isSelected ? "rgba(139,92,246,0.22)" : "rgba(255,255,255,0.04)",
+                            color: "inherit",
+                            font: "inherit",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            pointerEvents: "auto",
+                            userSelect: "none",
+                            opacity: 1,
+                          }}
+                        >
+                          <span style={{ marginRight: "8px" }}>{isSelected ? "✓" : "+"}</span>
+                          {model}
+                          <span style={{ marginLeft: "8px", fontSize: "11px", opacity: 0.75 }}>
+                            {isSelected ? "Selected" : "Add"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <small style={{ display: "block", opacity: 0.75, marginTop: "10px" }}>
+                    Click a model to select or deselect it. Gemini is currently required by the backend to submit an inspection. Groq and Ollama run only when selected.
+                  </small>
+                  <div style={{ marginTop: "8px", fontSize: "13px" }}>
+                    Currently selected: <strong>{selectedModels.length ? selectedModels.join(", ") : "None"}</strong>
+                  </div>
+                </div>
+
+                <label><strong>Custom AI Prompt (Optional)</strong></label>
+                <textarea
+                  rows={5}
+                  value={customPrompt}
+                  onChange={(event) => setCustomPrompt(event.target.value)}
+                  placeholder="Add extra instructions for the selected AI models..."
+                  style={{ ...formControlStyle, resize: "vertical" }}
+                />
+
                 {inspectionError && (
                   <div style={errorStyle}>
                     {inspectionError}
@@ -1491,217 +1604,73 @@ function App() {
             <PageHeading
               eyebrow="LABGUARD AI / AI MONITORING"
               title="AI Usage & Budget"
-              description="Monitor AI model activity and budget information recorded during inspections."
+              description="Review actual provider API calls, token usage, estimated costs and the configured budget."
             />
 
             <section className="stats-grid">
-              <Stat
-                icon={Activity}
-                label="Total AI Inspections"
-                value={inspections.length}
-                change="Inspection database"
-              />
-
-              <Stat
-                icon={Cpu}
-                label="Models Recorded"
-                value={modelUsage.length}
-                change="Unique model names"
-              />
-
-              <Stat
-                icon={AlertTriangle}
-                label="Budget Exceeded"
-                value={budgetExceededCount}
-                change="Recorded inspections"
-              />
-
-              <Stat
-                icon={CheckCircle}
-                label="Verified Agreements"
-                value={agreedCount}
-                change="Verification records"
-              />
+              <Stat icon={Activity} label="Recorded Provider Calls" value={aiUsageRecords.length} change="Audit log entries" />
+              <Stat icon={Cpu} label="Successful Calls" value={successfulAiCalls.length} change="Provider responses" />
+              <Stat icon={Gauge} label="Total Tokens" value={totalTokens.toLocaleString()} change={`Prompt ${totalPromptTokens.toLocaleString()} · Completion ${totalCompletionTokens.toLocaleString()}`} />
+              <Stat icon={Wallet} label="Estimated API Cost" value={formatUSD(totalAiCost)} change="Recorded provider usage" />
             </section>
 
             <div className="panel" style={panelStyle}>
-              <h3>
-                <Wallet /> Budget Overview
-              </h3>
-
-              {budget ? (
+              <h3><Wallet /> Budget Overview</h3>
+              {usageLoading ? <p>Loading budget information...</p> : aiBudget ? (
                 <>
                   <div className="budget-grid">
-                    <BudgetMetric
-                      label="Budget Limit"
-                      value={formatUSD(budget.budget_limit_usd)}
-                    />
-
-                    <BudgetMetric
-                      label="Total Spent"
-                      value={formatUSD(budget.total_spent_usd)}
-                    />
-
-                    <BudgetMetric
-                      label="Remaining Budget"
-                      value={formatUSD(budget.remaining_budget_usd)}
-                    />
+                    <BudgetMetric label="Budget Limit" value={formatUSD(aiBudget.budget_limit_usd)} />
+                    <BudgetMetric label="Total Spent" value={formatUSD(aiBudget.total_spent_usd)} />
+                    <BudgetMetric label="Remaining Budget" value={formatUSD(aiBudget.remaining_budget_usd)} />
                   </div>
-
-                  {typeof budget.budget_limit_usd === "number" &&
-                    typeof budget.total_spent_usd === "number" && (
-                      <div style={{ marginTop: "25px" }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            marginBottom: "10px",
-                          }}
-                        >
-                          <strong>Budget Consumption</strong>
-
-                          <span>
-                            {budget.budget_limit_usd > 0
-                              ? `${Math.min(
-                                  100,
-                                  (budget.total_spent_usd /
-                                    budget.budget_limit_usd) *
-                                    100
-                                ).toFixed(1)}%`
-                              : "Unavailable"}
-                          </span>
-                        </div>
-
-                        <div style={progressTrackStyle}>
-                          <div
-                            style={{
-                              ...progressFillStyle,
-                              width: `${
-                                budget.budget_limit_usd > 0
-                                  ? Math.min(
-                                      100,
-                                      (budget.total_spent_usd /
-                                        budget.budget_limit_usd) *
-                                        100
-                                    )
-                                  : 0
-                              }%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
                   <p style={{ marginTop: "18px" }}>
-                    <strong>Budget availability: </strong>
-
-                    <span
-                      className={`tag ${
-                        budget.budget_exceeded ? "high" : "low"
-                      }`}
-                    >
-                      {budget.budget_exceeded
-                        ? "Exceeded"
-                        : budget.budget_available === false
-                        ? "Unavailable"
-                        : "Available"}
+                    <strong>Budget status: </strong>
+                    <span className={`tag ${aiBudget.budget_exceeded ? "high" : aiBudget.budget_available === false ? "medium" : "low"}`}>
+                      {aiBudget.budget_exceeded ? "Exceeded" : aiBudget.budget_available === false ? "Unavailable" : "Available"}
                     </span>
                   </p>
-
-                  <small style={{ opacity: 0.7 }}>
-                    Values are taken from the latest inspection result
-                    containing budget information.
-                  </small>
+                  <small style={{ opacity: 0.7 }}>The limit is currently controlled by the backend AI_BUDGET_USD environment setting.</small>
                 </>
-              ) : (
-                <div style={emptyInfoStyle}>
-                  <Wallet size={30} />
-
-                  <p>
-                    No budget snapshot was found in the inspection results.
-                  </p>
-
-                  <small>
-                    Budget values will appear here when the backend
-                    includes them in an inspection verification result.
-                  </small>
-                </div>
-              )}
+              ) : <p>Budget information is not available yet. Run an inspection and refresh this page.</p>}
             </div>
 
-            <div
-              className="panel inspections"
-              style={{ marginTop: "25px" }}
-            >
-              <h3>
-                <Cpu /> AI Model Usage
-              </h3>
-
-              {modelUsage.length === 0 ? (
-                <p>
-                  No model usage information is available in the
-                  inspection records.
-                </p>
+            <div className="panel inspections" style={{ marginTop: "25px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "15px", flexWrap: "wrap" }}>
+                <h3><Database /> Provider API Audit Log</h3>
+                <button type="button" onClick={refreshAiUsage} disabled={usageLoading} style={secondaryButtonStyle}>
+                  <RefreshCw size={16} /> {usageLoading ? "Refreshing..." : "Refresh Usage"}
+                </button>
+              </div>
+              {usageError && <p style={{ color: "#ff7777", marginTop: "12px" }}>{usageError}</p>}
+              {usageLoading ? <p>Loading provider audit records...</p> : aiUsageRecords.length === 0 ? (
+                <p>No provider-level API calls have been recorded yet.</p>
               ) : (
                 <div className="table-wrap">
                   <table>
-                    <thead>
-                      <tr>
-                        <th>AI Model</th>
-                        <th>Inspection Records Involving Model</th>
-                        <th>Usage Share</th>
-                      </tr>
-                    </thead>
-
+                    <thead><tr>
+                      <th>Time</th><th>Inspection</th><th>Provider</th><th>Model</th><th>Status</th>
+                      <th>Prompt Tokens</th><th>Completion Tokens</th><th>Total Tokens</th><th>Estimated Cost</th>
+                    </tr></thead>
                     <tbody>
-                      {modelUsage.map((model) => (
-                        <tr key={model.name}>
-                          <td><strong>{model.name}</strong></td>
-                          <td>{model.count}</td>
-                          <td>
-                            {inspections.length
-                              ? `${(
-                                  (model.count / inspections.length) *
-                                  100
-                                ).toFixed(1)}%`
-                              : "—"}
-                          </td>
+                      {aiUsageRecords.map((record) => (
+                        <tr key={record.id}>
+                          <td>{record.created_at ? new Date(record.created_at).toLocaleString() : "—"}</td>
+                          <td>{record.inspection_id ? `#${record.inspection_id}` : "—"}</td>
+                          <td><strong>{record.provider || "—"}</strong></td>
+                          <td>{record.model_name || "—"}</td>
+                          <td><span className={`tag ${record.call_status === "Success" ? "low" : "high"}`}>{record.call_status || "Unknown"}</span></td>
+                          <td>{Number(record.prompt_tokens || 0).toLocaleString()}</td>
+                          <td>{Number(record.completion_tokens || 0).toLocaleString()}</td>
+                          <td>{Number(record.total_tokens || 0).toLocaleString()}</td>
+                          <td>{formatUSD(record.estimated_cost_usd)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
-
-              <p
-                style={{
-                  marginTop: "16px",
-                  opacity: 0.7,
-                  fontSize: "12px",
-                }}
-              >
-                Model counts represent inspection records mentioning
-                each model. They are not exact API-call counts.
-              </p>
-            </div>
-
-            <div
-              className="panel"
-              style={{ ...panelStyle, marginTop: "25px" }}
-            >
-              <h3>
-                <Gauge /> Usage Information
-              </h3>
-
-              <p>
-                AI model names and budget snapshots are read from the
-                inspection records returned by your backend.
-              </p>
-
-              <p>
-                Exact token counts, per-model API calls and historical
-                cost totals are not available unless your backend
-                provides those fields.
+              <p style={{ marginTop: "14px", opacity: 0.7, fontSize: "12px" }}>
+                Each row represents a provider-level usage record returned by GET /inspections/usage. Local Ollama calls may report zero API cost.
               </p>
             </div>
           </section>
